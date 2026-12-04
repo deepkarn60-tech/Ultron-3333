@@ -1,0 +1,140 @@
+
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Arrange Android Project
+        run: |
+          mkdir -p app/src/main/java/com/pardhan/ultron
+          mkdir -p app/src/main/assets
+          mkdir -p app/src/main/res/drawable
+
+          if [ -f AndroidManifest.xml ]; then
+            mv AndroidManifest.xml app/src/main/
+          fi
+
+          if [ -f MainActivity.java ]; then
+            mv MainActivity.java app/src/main/java/com/pardhan/ultron/
+          fi
+
+          if [ -f index.html ]; then
+            mv index.html app/src/main/assets/
+          fi
+
+          # Fix missing launcher icon reference
+          if [ -f app/src/main/AndroidManifest.xml ]; then
+            sed -i -E 's#@mipmap/ic_launcher(_round)?#@drawable/ic_launcher#g' app/src/main/AndroidManifest.xml
+          else
+            echo "AndroidManifest.xml not found!"
+            exit 1
+          fi
+
+          # Generate launcher icon
+          cat > app/src/main/res/drawable/ic_launcher.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="48dp"
+              android:height="48dp"
+              android:viewportWidth="48"
+              android:viewportHeight="48">
+              <path
+                  android:fillColor="#6750A4"
+                  android:pathData="M8,4 H40 V44 H8 Z"/>
+              <path
+                  android:fillColor="#FFFFFF"
+                  android:pathData="M24,10 L36,24 L24,38 L12,24 Z"/>
+          </vector>
+          EOF
+
+      - name: Create Gradle Settings
+        run: |
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = 'UltronAI'
+          include ':app'
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
+          EOF
+
+      - name: Configure Android App
+        run: |
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.pardhan.ultron'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId 'com.pardhan.ultron'
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName '3.0'
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          EOF
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build Debug APK
+        run: |
+          gradle assembleDebug --no-daemon --stacktrace --console=plain
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: UltronAI-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
